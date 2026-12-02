@@ -73,6 +73,11 @@ def classify_stem(stem):
             lambda m: f"{m[1]} {m[2].title()}",
         ),
         (
+            "Grok",
+            r"^Grok[\s-]+(\d+(?:\.\d+)?)(.*)$",
+            lambda m: f"Grok {m[1]}",
+        ),
+        (
             "DeepSeek",
             r"^DeepSeek[\s-]+V(\d+(?:\.\d+)?)[\s-]+(Pro|Flash)(.*)$",
             lambda m: f"DeepSeek V{m[1]} {m[2].title()}",
@@ -146,7 +151,7 @@ def classify_stem(stem):
 
     # A future model from a known maker still belongs under that maker. Its full
     # filename stem remains the model until its naming convention is understood.
-    for family in ("DeepSeek", "GLM", "Gemini", "Kimi", "MiMo", "MiniMax", "Qwen", "Seed", "Step"):
+    for family in ("DeepSeek", "GLM", "Gemini", "Grok", "Kimi", "MiMo", "MiniMax", "Qwen", "Seed", "Step"):
         if re.match(rf"^{family}(?:[\s-]|$)", stem, re.IGNORECASE):
             return family, stem, ""
 
