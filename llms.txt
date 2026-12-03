@@ -13,8 +13,9 @@ GitHub Repo: https://github.com/cduyzh/panda-bicycle-svg-gallery
 
 - Single-Prompt Standard: "画一个 熊猫骑自行车 svg动画" (Draw a panda riding a bicycle SVG animation)
 - Models Evaluated: OpenAI GPT (6 Sol, 6 Astra, 6 Luna), Anthropic Claude (Sonnet 3.5, Opus 4.6), Google Gemini (3.1 Pro, 3.8 Flash), DeepSeek (V4, V4.1), Qwen (3.8 Flash, 3.8 Max), GLM (5.3, Flash), MiniMax, Kimi, etc.
-- Evaluation Rubric: Total 100 points across 4 dimensions:
-  - Panda Character & Anatomy (形象, 30 points)
-  - Bike Mechanics & Motion (动画, 35 points)
-  - Visual Appeal & Craft (视觉, 20 points)
-  - Code Elegance & SVG Structure (技术, 15 points)
+- Evaluation Rubric v2.1: Total 100 points across 4 dimensions:
+  - Subject & Physical Structure (主体与物理结构, 25 points)
+  - Motion & Timing (运动与时间, 30 points)
+  - Visual Design (视觉设计, 25 points)
+  - SVG Engineering Quality (SVG 工程质量, 20 points)
+- Score bands: 80–100 / 60–79 / 40–59 / 20–39 / 0–19. Reviews combine verifiable code and motion evidence with direct visual-aesthetic judgment; scores are not curve-adjusted. Scores of 90+ require at least 20/25 in visual design and 5/7 in visual finish, including a deliberate and mature art direction rather than a generic template.

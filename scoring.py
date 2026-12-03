@@ -4,7 +4,6 @@ import argparse
 import datetime
 import hashlib
 import json
-import math
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -48,20 +47,88 @@ def validate(data):
     floors = [level["min"] for level in levels]
     if floors != sorted(set(floors), reverse=True) or floors[-1] != 0 or any(type(n) is not int or not 0 <= n <= 100 for n in floors):
         raise ValueError("档位下限必须由高到低、唯一，并覆盖 0 分")
+    expected_max = 100
+    for level in levels:
+        if level.get("max") != expected_max or level["min"] > expected_max:
+            raise ValueError("档位必须连续覆盖 0–100，且不得重叠或留空")
+        expected_max = level["min"] - 1
+    if expected_max != -1:
+        raise ValueError("档位必须连续覆盖 0–100")
+    comment_standard = data.get("commentStandard", {})
+    required_sections = comment_standard.get("sections", [])
+    if (type(comment_standard.get("minCharacters")) is not int or comment_standard["minCharacters"] < 1
+            or type(comment_standard.get("minSectionCharacters")) is not int or comment_standard["minSectionCharacters"] < 1
+            or len(required_sections) != 3
+            or not isinstance(comment_standard.get("visualStyleMarkers"), list)
+            or not comment_standard["visualStyleMarkers"]):
+        raise ValueError("综合评语标准配置无效")
+    high_score_gate = data.get("highScoreGate", {})
+    if (type(high_score_gate.get("minTotal")) is not int
+            or type(high_score_gate.get("minDimensionScore")) is not int
+            or high_score_gate.get("dimension") not in dimensions
+            or not isinstance(high_score_gate.get("criteria"), dict)
+            or not high_score_gate.get("meaning")):
+        raise ValueError("高分视觉门槛配置无效")
+    if (not 0 <= high_score_gate["minTotal"] <= 100
+            or not 0 <= high_score_gate["minDimensionScore"] <= dimensions[high_score_gate["dimension"]]["max"]
+            or any(code not in codes or type(minimum) is not int or not 0 <= minimum <= next(
+                item["max"] for item in criteria if item["code"] == code
+            ) for code, minimum in high_score_gate["criteria"].items())):
+        raise ValueError("高分视觉门槛超出公开分值范围")
+    anchors = data.get("scoreAnchors", [])
+    ratios = [item.get("ratio") for item in anchors]
+    if ratios != [0, 0.25, 0.5, 0.75, 1] or any(not item.get("label") or not item.get("meaning") for item in anchors):
+        raise ValueError("小项锚点必须从未实现到成熟完成连续递增")
     for filename, review in data["reviews"].items():
         if Path(filename).name != filename or Path(filename).suffix.lower() != ".svg":
             raise ValueError(f"评分键必须是原始 SVG 文件名：{filename}")
         if set(review["scores"]) != set(codes):
             raise ValueError(f"{filename}：13 个小项必须完整且无额外项")
+        historical = review["rubricVersion"] != data["rubricVersion"]
         for item in criteria:
             score = review["scores"][item["code"]]
-            if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score) or not 0 <= score <= item["max"]:
+            maximum = 100 if historical else item["max"]
+            if type(score) is not int or not 0 <= score <= maximum:
                 raise ValueError(f"{filename}：{item['code']} 分数缺失或越界")
+        if sum(review["scores"].values()) > 100:
+            raise ValueError(f"{filename}：小项总分不能超过 100")
+        if not historical and sum(review["scores"].values()) >= high_score_gate["minTotal"]:
+            dimension_code = high_score_gate["dimension"]
+            dimension_score = sum(
+                review["scores"][item["code"]]
+                for item in criteria if item["dimension"] == dimension_code
+            )
+            if dimension_score < high_score_gate["minDimensionScore"] or any(
+                review["scores"].get(code, -1) < minimum
+                for code, minimum in high_score_gate["criteria"].items()
+            ):
+                raise ValueError(f"{filename}：90分以上须达到公开的视觉维度与C3门槛")
         for key in ("comment", "reviewer", "reviewedAt", "rubricVersion", "source"):
             if not isinstance(review.get(key), str) or not review[key].strip():
                 raise ValueError(f"{filename}：缺少 {key}")
         if review["source"] not in ("spreadsheet", "supplemental") or not re.fullmatch(r"[0-9a-f]{64}", review.get("sha256", "")):
             raise ValueError(f"{filename}：来源或 SHA-256 无效")
+        if review["rubricVersion"] == data["rubricVersion"]:
+            comment = review["comment"].strip()
+            sections_valid = True
+            section_contents = {}
+            for index, section in enumerate(required_sections):
+                marker = f"{section}："
+                if comment.count(marker) != 1:
+                    sections_valid = False
+                    break
+                content_start = comment.index(marker) + len(marker)
+                next_marker = min((comment.find(f"{next_section}：", content_start) for next_section in required_sections[index + 1:] if comment.find(f"{next_section}：", content_start) >= 0), default=len(comment))
+                section_content = comment[content_start:next_marker].strip()
+                section_contents[section] = section_content
+                if len(section_content) < comment_standard["minSectionCharacters"]:
+                    sections_valid = False
+                    break
+            visual_section = section_contents.get("视觉审美判断", "")
+            if not any(marker in visual_section for marker in comment_standard["visualStyleMarkers"]):
+                sections_valid = False
+            if len(comment) < comment_standard["minCharacters"] or not sections_valid:
+                raise ValueError(f"{filename}：评语须包含技术/物理证据、观感与模板化程度判断、主要扣分项")
         if review["source"] == "supplemental":
             if set(review.get("notes", {})) != set(dimensions) or any(
                 len(str(value).strip()) < 8 or str(value).strip() == "复评补充说明"
@@ -96,8 +163,21 @@ def score_for(path, data):
         dimension["code"]: sum(scores[item["code"]] for item in data["criteria"] if item["dimension"] == dimension["code"])
         for dimension in data["dimensions"]
     }
+    spreadsheet_review = next(
+        (entry for entry in review.get("history", []) if entry.get("source") == "spreadsheet"),
+        review if review.get("source") == "spreadsheet" else None,
+    )
+    source_history = None
+    if spreadsheet_review:
+        source_history = {
+            "source": "spreadsheet",
+            "reviewedAt": spreadsheet_review.get("reviewedAt"),
+            "scores": spreadsheet_review.get("scores", {}),
+            "comment": spreadsheet_review.get("originalComment", spreadsheet_review.get("comment", "")),
+            "sourceRef": spreadsheet_review.get("sourceRef"),
+        }
     return {
-        "status": "scored", "total": total,
+        "status": "scored", "total": total, "rubricVersion": review["rubricVersion"],
         "level": next(level["label"] for level in data["levels"] if total >= level["min"]),
         "dimensions": dimensions, "scores": scores,
         "comment": review["comment"], "source": review["source"],
@@ -105,6 +185,7 @@ def score_for(path, data):
         "notes": review.get("notes", {}), "evidence": review.get("evidence", {}),
         "sourceRef": review.get("sourceRef"),
         "originalComment": review.get("originalComment"),
+        "sourceHistory": source_history,
     }
 
 
@@ -191,7 +272,19 @@ def apply_reviews(data, path):
     patch = json.loads(path.read_text(encoding="utf-8"))
     if patch.get("rubricVersion") != data["rubricVersion"] or not patch.get("reviews"):
         raise ValueError("评审版本不一致或评审为空")
-    candidate = {**data, "reviews": {**data["reviews"], **patch["reviews"]}}
+    reviews = dict(data["reviews"])
+    for filename, review in patch["reviews"].items():
+        previous = reviews.get(filename)
+        if previous and (previous.get("sha256") != review.get("sha256") or previous.get("rubricVersion") != review.get("rubricVersion")):
+            prior_history = list(previous.get("history", []))
+            prior_snapshot = {key: value for key, value in previous.items() if key != "history"}
+            prior_history.append(prior_snapshot)
+            review["history"] = prior_history
+            if previous.get("source") == "spreadsheet" or previous.get("sourceRef"):
+                review["sourceRef"] = previous.get("sourceRef")
+                review["originalComment"] = previous.get("originalComment", previous.get("comment", ""))
+        reviews[filename] = review
+    candidate = {**data, "reviews": reviews}
     validate(candidate)
     for filename, review in patch["reviews"].items():
         file = ROOT / filename

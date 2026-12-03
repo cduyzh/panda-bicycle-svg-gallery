@@ -8,7 +8,7 @@ import { withManagedBrowser } from '/Users/hobby/.codex/tools/browser-qa/runtime
 const root = fileURLToPath(new URL('../', import.meta.url));
 const data = JSON.parse(await readFile(new URL('../scoring.json', import.meta.url), 'utf8'));
 const expectedCount = Object.keys(data.reviews).length;
-const importedCount = Object.values(data.reviews).filter(review => review.source === 'spreadsheet').length;
+const importedCount = Object.values(data.reviews).filter(review => review.source === 'spreadsheet' || review.history?.some(entry => entry.source === 'spreadsheet')).length;
 const output = new URL('../work/scoring-ui/', import.meta.url);
 await mkdir(output, { recursive: true });
 // 测试服务占用系统分配的临时端口，不影响用户正在运行的 8000 服务。
@@ -49,12 +49,17 @@ try {
     assert.equal(await page.locator('.model-card .score-number').count(), await page.locator('.model-card').count());
     const coverage = await page.locator('#score-coverage').textContent();
     assert.ok(coverage.includes(`${expectedCount} / ${expectedCount}`));
-    assert.ok(coverage.includes(`原表 ${importedCount} 份`));
-    assert.ok(coverage.includes(`补评 ${expectedCount - importedCount} 份`));
-    assert.deepEqual(await page.locator('.weight-item strong').allTextContents(), ['30%', '35%', '20%', '15%']);
+    assert.ok(coverage.includes(`原表溯源 ${importedCount} 份`));
+    assert.ok(coverage.includes(`当前规则评分 ${expectedCount} 份`));
+    assert.deepEqual(await page.locator('.weight-item strong').allTextContents(), ['25%', '30%', '25%', '20%']);
+    for (const review of Object.values(data.reviews)) {
+      assert.ok(review.comment.length >= data.commentStandard.minCharacters);
+      for (const section of data.commentStandard.sections) assert.ok(review.comment.includes(section));
+    }
     await page.locator('.rubric-details summary').click();
     assert.equal(await page.locator('.rubric-table tbody tr').count(), 13);
     assert.match(await page.locator('#rubric-content').textContent(), /不再重复乘权重/);
+    assert.match(await page.locator('#rubric-content').textContent(), /90\+ 视觉门槛/);
     await page.locator('#scoring-rules').screenshot({ path: fileURLToPath(new URL('rules.png', output)) });
     await page.locator('.rubric-details summary').click();
     await page.locator('#sort').click();
@@ -123,7 +128,7 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('.model-card')].some(card =>
       card.textContent.includes('本轮新增评分测试') && card.textContent.includes('待复评')), {}, { timeout: 20000 });
     assert.equal(await pendingCard.locator('.score-number').count(), 0);
-    fixture.score = { ...items[0].score, total: 0, level: '有明显缺陷', comment: '真实的零分作品。',
+    fixture.score = { ...items[0].score, total: 0, level: '未成立', comment: '真实的零分作品。',
       scores: Object.fromEntries(Object.keys(items[0].score.scores).map(code => [code, 0])), dimensions: { A: 0, B: 0, C: 0, D: 0 } };
     await page.evaluate(() => fetchSvgs());
     assert.equal((await pendingCard.locator('.score-number').textContent()).trim(), '0 / 100');
